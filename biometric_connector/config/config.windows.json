@@ -1,0 +1,40 @@
+{
+  "_comment": "Windows 11 deployment config. Copy/rename to config.json after setup.",
+  "device": {
+    "ip": "192.168.1.190",
+    "port": 4370,
+    "timeout": 10,
+    "retries": 3,
+    "retry_delay": 5
+  },
+  "frappe": {
+    "url": "",
+    "api_key": "",
+    "api_secret": "",
+    "timeout": 30,
+    "max_retries": 5,
+    "backoff_factor": 2
+  },
+  "sync": {
+    "interval_seconds": 60,
+    "batch_size": 200,
+    "lookback_hours": 24
+  },
+  "web": {
+    "enabled": true,
+    "host": "0.0.0.0",
+    "port": 5000,
+    "username": "admin",
+    "password": "",
+    "secret_key": ""
+  },
+  "logging": {
+    "level": "INFO",
+    "max_bytes": 5242880,
+    "backup_count": 5
+  },
+  "platform": {
+    "autostart": false,
+    "windows_task_name": "BiometricConnector"
+  }
+}

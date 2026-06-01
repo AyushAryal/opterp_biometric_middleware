@@ -1,0 +1,7 @@
+pyzk==0.9
+requests==2.31.0
+cryptography==42.0.5
+flask==3.0.3
+schedule==1.2.1
+python-dotenv==1.0.1
+click==8.1.7

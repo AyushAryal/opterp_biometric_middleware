@@ -1,0 +1,25 @@
+[Unit]
+Description=Biometric ↔ ERPNext Connector
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=biometric
+WorkingDirectory=/opt/biometric_connector
+ExecStart=/opt/biometric_connector/.venv/bin/python run.py start
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=biometric-connector
+
+# Security hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/biometric_connector/database /opt/biometric_connector/logs
+
+[Install]
+WantedBy=multi-user.target
