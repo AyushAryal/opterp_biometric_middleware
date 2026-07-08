@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}{{ device.id }}{% endblock %}
+{% block heading %}<span class="dot {{ device.status }}"></span> {{ device.id }}{% endblock %}
+
+{% block topbar_actions %}
+<button class="btn btn-secondary btn-sm" onclick="testDevice(this)">Test</button>
+<button class="btn btn-primary btn-sm" onclick="syncDevice(this)">↻ Sync attendance</button>
+{% endblock %}
+
+{% block content %}
+<div class="between" style="margin-bottom:1rem">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('dashboard') }}">← Fleet</a>
+</div>
+
+<div class="kpis">
+    <div class="kpi"><div class="n">{{ stats.total }}</div><div class="l">Punches</div></div>
+    <div class="kpi ok"><div class="n">{{ stats.synced }}</div><div class="l">Synced</div></div>
+    <div class="kpi warn"><div class="n">{{ stats.pending }}</div><div class="l">Pending</div></div>
+    <div class="kpi bad"><div class="n">{{ stats.dead_letter }}</div><div class="l">Dead-letter</div></div>
+</div>
+
+<div class="card">
+    <div class="card-title">Device</div>
+    <div class="field-grid">
+        <div><label>Driver</label><div class="mono">{{ device.driver }}</div></div>
+        <div><label>Address</label><div class="mono">{{ device.ip or '—' }}</div></div>
+        <div><label>Timezone</label><div>{{ device.timezone }}</div></div>
+        <div><label>Last seen</label><div data-rel="{{ device.last_seen_at or '' }}">—</div></div>
+    </div>
+    <label style="margin-top:1rem">Flows</label>
+    <div class="chips">{% for f in ['attendance','provisioning','templates'] %}
+        <span class="chip {{ 'on' if device.flows.get(f) else 'off' }}">{{ f }}</span>{% endfor %}</div>
+    <label style="margin-top:.9rem">Capabilities</label>
+    <div class="chips">{% for c in device.capabilities.features %}<span class="chip cap">{{ c }}</span>{% endfor %}</div>
+</div>
+
+<div class="card">
+    <div class="card-title">
+        <span>Diagnostics</span>
+        <button class="btn btn-ghost btn-sm" onclick="runDiag(this)">↻ Re-run</button>
+    </div>
+    <div id="diag" class="diag"></div>
+</div>
+
+{% if device.capabilities.commands %}
+<div class="card">
+    <div class="card-title">Control</div>
+    <div class="row">
+        {% for c in device.capabilities.commands %}
+        {% if c not in ['sync_users'] %}
+        <button class="btn {{ 'btn-danger' if c in ['restart','clear_attendance'] else 'btn-secondary' }} btn-sm"
+                onclick="sendCmd('{{ c }}', this)">{{ c.replace('_',' ') }}</button>
+        {% endif %}
+        {% endfor %}
+    </div>
+    <div class="sub" style="margin-top:.6rem">Commands are queued and executed by the service.</div>
+</div>
+{% endif %}
+
+<div class="card">
+    <div class="card-title">
+        <span>Live records <span class="sub">— straight from the device, not synced</span></span>
+        <button class="btn btn-secondary btn-sm" onclick="loadLive(this)">Fetch from device</button>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead><tr><th>Device UID</th><th>Employee</th><th>Time</th><th>Direction</th></tr></thead>
+            <tbody id="live-body"><tr><td colspan="4" class="empty">Click “Fetch from device” to read live records.</td></tr></tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-title">
+        <span>Users on device</span>
+        <button class="btn btn-ghost btn-sm" onclick="loadUsers(this)">Load</button>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead><tr><th>UID</th><th>Name</th><th>Privilege</th><th>Templates</th></tr></thead>
+            <tbody id="users-body"><tr><td colspan="4" class="empty">Click “Load” to fetch live device users.</td></tr></tbody>
+        </table>
+    </div>
+</div>
+
+<h2 class="section">Recent runs</h2>
+<div class="table-wrap">
+    <table class="data">
+        <thead><tr><th>Flow</th><th>Status</th><th>Fetched</th><th>Pushed</th><th>Failed</th><th>When</th></tr></thead>
+        <tbody>
+        {% for r in runs %}
+            <tr><td>{{ r.job_type }}</td>
+                <td><span class="badge {{ 'success' if r.status=='success' else 'warn' if r.status=='partial' else 'danger' }}">{{ r.status }}</span></td>
+                <td>{{ r.records_fetched }}</td><td>{{ r.records_pushed }}</td><td>{{ r.records_failed }}</td>
+                <td class="sub" data-rel="{{ r.finished_at or r.started_at }}">—</td></tr>
+        {% else %}<tr><td colspan="6" class="empty">No runs for this device.</td></tr>{% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const DID = {{ device.id|tojson }};
+document.querySelectorAll("[data-rel]").forEach(e => e.textContent = relTime(e.dataset.rel));
+
+function diagTile(k, v, cls){ return `<div class="d"><div class="k">${esc(k)}</div><div class="v ${cls||''}">${v}</div></div>`; }
+async function runDiag(btn){
+  if(btn) btn.disabled = true;
+  const box = document.getElementById("diag");
+  box.innerHTML = Array.from({length:6},()=>'<div class="d"><span class="skeleton sk-line" style="width:50%"></span><span class="skeleton sk-line" style="width:80%"></span></div>').join("");
+  try{
+    const r = await api("/api/devices/"+encodeURIComponent(DID)+"/test", {method:"POST"});
+    const i = r.info || {};
+    const tiles = [];
+    tiles.push(diagTile("Reachable", r.ok ? '<span class="badge success">yes</span>' : '<span class="badge danger">no</span>'));
+    tiles.push(diagTile("Latency", r.latency_ms != null ? r.latency_ms+" ms" : "—"));
+    if(r.ok){
+      tiles.push(diagTile("Serial", esc(i.serial||"—")));
+      tiles.push(diagTile("Firmware", esc(i.firmware||"—")));
+      tiles.push(diagTile("Platform", esc(i.platform||"—")));
+      tiles.push(diagTile("Users", i.user_count ?? "—"));
+      if(i.attendance_count) tiles.push(diagTile("Punches on device", i.attendance_count));
+    } else {
+      tiles.push(diagTile("Error", esc(r.error||"unknown"), "").replace('class="v ', 'style="color:var(--danger)" class="v '));
+    }
+    box.innerHTML = tiles.join("");
+  }catch(e){
+    box.innerHTML = `<div class="d"><div class="k">Error</div><div class="v" style="color:var(--danger)">${esc(e.message)}</div></div>`;
+  }finally{ if(btn) btn.disabled = false; }
+}
+runDiag();
+
+async function syncDevice(btn){ btn.disabled=true;
+  try{ await api("/api/sync",{method:"POST",body:{flow:"attendance",device_id:DID}});
+       toast("Sync started","success"); setTimeout(()=>location.reload(),2500);}catch(e){toast(e.message,"error");btn.disabled=false;} }
+async function testDevice(btn){ btn.disabled=true; const o=btn.textContent; btn.textContent="…";
+  try{ const r=await api("/api/devices/"+DID+"/test",{method:"POST"});
+       toast(r.ok?("reachable ✓ "+(r.info?("("+r.info.user_count+" users, fw "+r.info.firmware+")"):"")):("unreachable: "+r.error), r.ok?"success":"error");}
+  catch(e){toast(e.message,"error");} finally{btn.disabled=false; btn.textContent=o;} }
+async function loadUsers(btn){ btn.disabled=true; const b=document.getElementById("users-body");
+  skeletonRows(b, 4, 5);
+  try{ const r=await api("/api/devices/"+DID+"/users");
+       b.innerHTML = r.users.length ? r.users.map(u=>`<tr><td class="mono">${esc(u.uid)}</td><td>${esc(u.name)}</td><td>${u.privilege}</td><td>${u.template_count||0}</td></tr>`).join("")
+         : '<tr><td colspan="4" class="empty">No users on device.</td></tr>'; }
+  catch(e){ b.innerHTML=`<tr><td colspan="4" class="empty">Error: ${esc(e.message)}</td></tr>`; }
+  finally{ btn.disabled=false; } }
+async function loadLive(btn){ btn.disabled=true; const o=btn.textContent; btn.textContent="fetching…";
+  const b=document.getElementById("live-body"); skeletonRows(b, 4, 6);
+  try{ const r=await api("/api/devices/"+encodeURIComponent(DID)+"/attendance");
+    b.innerHTML = r.records.length ? r.records.map(x=>`<tr class="row-in">
+        <td class="mono">${esc(x.device_uid)}</td>
+        <td>${x.employee?esc(x.employee):'<span class="faint">unmapped</span>'}</td>
+        <td class="sub">${fmtTime(x.time)}</td>
+        <td><span class="badge ${x.direction==='IN'?'info':x.direction==='OUT'?'neutral':'warn'}">${esc(x.direction)}</span></td>
+      </tr>`).join("") : '<tr><td colspan="4" class="empty">No records on device.</td></tr>';
+    toast(`Fetched ${r.count} live records from ${DID}`, "success");
+  }catch(e){ b.innerHTML=`<tr><td colspan="4" class="empty">Error: ${esc(e.message)}</td></tr>`; toast(e.message,"error"); }
+  finally{ btn.disabled=false; btn.textContent=o; } }
+
+async function sendCmd(type, btn){ btn.disabled=true;
+  try{ await api("/api/commands",{method:"POST",body:{device_id:DID,type}});
+       toast("Queued: "+type,"success");}catch(e){toast(e.message,"error");}finally{setTimeout(()=>btn.disabled=false,1200);} }
+</script>
+{% endblock %}

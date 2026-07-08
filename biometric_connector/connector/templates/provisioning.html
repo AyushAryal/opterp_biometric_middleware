@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Provisioning{% endblock %}
+{% block heading %}Provisioning · HRMS → device{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="sub">Pushes active HRMS employees (those with a device id) onto each provisioning-enabled
+        device, creating/updating device users. Only changes are pushed on each run.</div>
+</div>
+
+<h2 class="section">Devices</h2>
+<div class="grid">
+    {% for d in devices %}
+    {% set can = 'users_write' in d.capabilities.features %}
+    <div class="device">
+        <div class="device-head">
+            <div>
+                <div class="device-id"><span class="dot {{ d.status }}"></span>{{ d.id }}</div>
+                <div class="device-meta"><span class="mono">{{ d.driver }}</span> · {{ d.ip or '—' }}</div>
+            </div>
+            <span class="chip {{ 'on' if d.flows.get('provisioning') else 'off' }}">provisioning</span>
+        </div>
+        <div class="chips">
+            {% if can %}<span class="chip cap">users_write</span>{% else %}<span class="chip">no provisioning support</span>{% endif %}
+        </div>
+        <div class="between">
+            <span class="sub">Scheduled: {{ 'on' if d.flows.get('provisioning') else 'manual only' }}</span>
+            <button class="btn btn-primary btn-sm" onclick="runProv('{{ d.id }}', this)" {{ '' if can else 'disabled' }}>
+                Run now</button>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+<h2 class="section">Recent provisioning runs</h2>
+<div class="table-wrap">
+    <table class="data">
+        <thead><tr><th>Device</th><th>Status</th><th>Employees</th><th>Pushed</th><th>Failed</th><th>When</th></tr></thead>
+        <tbody>
+        {% for r in runs %}
+            <tr><td class="mono">{{ r.device_id }}</td>
+                <td><span class="badge {{ 'success' if r.status=='success' else 'warn' if r.status=='partial' else 'danger' }}">{{ r.status }}</span></td>
+                <td>{{ r.records_fetched }}</td><td>{{ r.records_pushed }}</td><td>{{ r.records_failed }}</td>
+                <td class="sub" data-rel="{{ r.finished_at or r.started_at }}">—</td></tr>
+        {% else %}<tr><td colspan="6" class="empty">No provisioning runs yet.</td></tr>{% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.querySelectorAll("[data-rel]").forEach(e => e.textContent = relTime(e.dataset.rel));
+async function runProv(id, btn){ btn.disabled=true; const o=btn.textContent; btn.textContent="running…";
+  try{ await api("/api/sync",{method:"POST",body:{flow:"provisioning",device_id:id}});
+    toast("Provisioning started: "+id,"success"); setTimeout(()=>location.reload(),3000); }
+  catch(e){toast(e.message,"error"); btn.disabled=false; btn.textContent=o;} }
+</script>
+{% endblock %}

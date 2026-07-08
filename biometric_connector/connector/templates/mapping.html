@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+{% block title %}Mapping{% endblock %}
+{% block heading %}Device ↔ Employee mapping{% endblock %}
+
+{% block topbar_actions %}
+<label class="row" style="margin:0;gap:.4rem;font-weight:500;color:var(--muted)">
+    <input type="checkbox" id="writehrms" style="width:auto"> write id back to HRMS
+</label>
+<button class="btn btn-secondary btn-sm" onclick="pullHrms(this)">Pull from HRMS</button>
+<a class="btn btn-ghost btn-sm" href="/api/mappings/export">Export CSV</a>
+{% endblock %}
+
+{% block content %}
+<div id="hrms-warn"></div>
+
+<div class="card">
+    <div class="card-title">Assign a device user</div>
+    <div class="field-grid">
+        <div class="field"><label>Device</label><input id="m-device" value="*" placeholder="* (all devices)"></div>
+        <div class="field"><label>Device UID</label>
+            <select id="m-uid"><option value="">— pick a UID —</option></select></div>
+        <div class="field"><label>Employee</label><span id="m-emp-slot"></span></div>
+        <div class="field" style="display:flex;align-items:flex-end">
+            <button class="btn btn-primary" style="width:100%" onclick="addMapping(this)">Save mapping</button></div>
+    </div>
+    <div class="sub">Tip: leave <b>Device</b> as <span class="mono">*</span> to map a UID across every device.
+        Toggle <b>write id back to HRMS</b> (top-right) to also set the employee’s
+        <span class="mono">attendance_device_id</span>.</div>
+</div>
+
+<h2 class="section">Unmapped device users <span id="unmapped-count" class="badge warn"></span></h2>
+<div class="table-wrap">
+    <table class="data">
+        <thead><tr><th>Device</th><th>UID</th><th>Device name</th><th>Punches</th><th>Last seen</th>
+            <th style="min-width:280px">Assign employee</th><th></th></tr></thead>
+        <tbody id="unmapped-body"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
+    </table>
+</div>
+<div id="unmapped-pager" class="pager"></div>
+
+<h2 class="section">Current mappings</h2>
+<div class="table-wrap">
+    <table class="data">
+        <thead><tr><th>Device</th><th>UID</th><th>Employee</th><th>Source</th><th></th></tr></thead>
+        <tbody id="map-body"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody>
+    </table>
+</div>
+<div id="map-pager" class="pager"></div>
+
+<div class="card" style="margin-top:1rem">
+    <div class="card-title">Import CSV <span class="sub">device_id,device_uid,employee_ext_id</span></div>
+    <textarea id="csv" rows="3" placeholder="*,7,HR-EMP-00007"></textarea>
+    <div class="row" style="margin-top:.6rem"><button class="btn btn-secondary btn-sm" onclick="importCsv(this)">Import</button></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let EMP = [], EMP_NAME = {}, UID_NAME = {};   // employees, ext_id→name, deviceUID→deviceName
+
+function empOptions(sel){
+  if(!EMP.length) return "";
+  return '<option value="">— select employee —</option>' + EMP.map(e =>
+    `<option value="${esc(e.ext_id)}"${e.ext_id===sel?" selected":""}>`
+    + `${esc(e.name)}${e.department?" · "+esc(e.department):""} (${esc(e.ext_id)})</option>`).join("");
+}
+// searchable employee control: falls back to free text if HRMS is unreachable
+function empControl(id, sel){
+  if(EMP.length) return `<select id="${id}" class="emp-pick">${empOptions(sel)}</select>`;
+  return `<input id="${id}" class="emp-pick" placeholder="employee id (HRMS unavailable)">`;
+}
+function suggestFor(uid){
+  const dn = (UID_NAME[uid]||"").toLowerCase().trim();
+  if(!dn) return "";
+  const hit = EMP.find(e => e.name.toLowerCase() === dn)
+           || EMP.find(e => dn && (e.name.toLowerCase().includes(dn) || dn.includes(e.name.toLowerCase())));
+  return hit ? hit.ext_id : "";
+}
+
+async function loadEmployees(){
+  try{
+    const r = await api("/api/employees?all=1");
+    EMP = (r.employees||[]).slice().sort((a,b)=>a.name.localeCompare(b.name));
+    EMP.forEach(e => EMP_NAME[e.ext_id] = e.name);
+    document.getElementById("hrms-warn").innerHTML = "";
+  }catch(e){
+    EMP = [];
+    document.getElementById("hrms-warn").innerHTML =
+      `<div class="flash error">Employee list unavailable (${esc(e.message)}). You can still type employee IDs manually.</div>`;
+  }
+  document.getElementById("m-emp-slot").innerHTML = empControl("m-emp");
+}
+
+async function loadDeviceUsers(){
+  try{
+    const dv = await api("/api/devices");
+    for(const d of dv.devices){
+      try{ const u = await api("/api/devices/"+encodeURIComponent(d.id)+"/users");
+        (u.users||[]).forEach(x => { if(x.uid) UID_NAME[x.uid] = x.name; }); }catch(_){}
+    }
+  }catch(_){}
+}
+
+function unmappedRow(u){
+  const rid = "row-"+u.device_id.replace(/\W/g,"")+"-"+u.device_uid;
+  return `<tr class="row-in">
+      <td class="mono">${esc(u.device_id)}</td>
+      <td class="mono">${esc(u.device_uid)}</td>
+      <td>${UID_NAME[u.device_uid]?esc(UID_NAME[u.device_uid]):'<span class="faint">—</span>'}</td>
+      <td>${u.punches}</td>
+      <td class="sub">${relTime(u.last_seen)}</td>
+      <td>${empControl(rid, suggestFor(u.device_uid))}</td>
+      <td><button class="btn btn-primary btn-sm" onclick="saveRow('${esc(u.device_id)}','${esc(u.device_uid)}','${rid}',this)">Save</button></td>
+    </tr>`;
+}
+function mapRow(m){
+  return `<tr class="row-in"><td class="mono">${esc(m.device_id)}</td><td class="mono">${esc(m.device_uid)}</td>
+      <td>${esc(EMP_NAME[m.employee_ext_id]||"")} <span class="faint mono">${esc(m.employee_ext_id)}</span></td>
+      <td><span class="badge neutral">${esc(m.source)}</span></td>
+      <td><button class="btn btn-ghost btn-sm" onclick="del('${esc(m.device_id)}','${esc(m.device_uid)}')">Remove</button></td></tr>`;
+}
+// client-side pagination keeps the (heavy) per-row employee selects light
+const unPager = Pager({ tbody: document.getElementById("unmapped-body"), controls: document.getElementById("unmapped-pager"),
+  render: unmappedRow, cols: 7, pageSize: 20, empty: "Nothing unmapped 🎉" });
+const mapPager = Pager({ tbody: document.getElementById("map-body"), controls: document.getElementById("map-pager"),
+  render: mapRow, cols: 5, pageSize: 20, empty: "No mappings yet." });
+
+async function refresh(){
+  skeletonRows(document.getElementById("unmapped-body"), 7, 5);
+  skeletonRows(document.getElementById("map-body"), 5, 4);
+  const d = await api("/api/mappings");
+  const usel = document.getElementById("m-uid");
+  usel.innerHTML = '<option value="">— pick a UID —</option>' + d.unmapped.map(u =>
+    `<option value="${esc(u.device_uid)}">UID ${esc(u.device_uid)}${UID_NAME[u.device_uid]?" — "+esc(UID_NAME[u.device_uid]):""}</option>`).join("");
+  document.getElementById("unmapped-count").textContent = d.unmapped.length;
+  unPager.set(d.unmapped);
+  mapPager.set(d.mappings);
+}
+
+function writeBack(){ return document.getElementById("writehrms").checked; }
+
+async function save(dev, uid, ext, btn){
+  if(!uid || !ext) return toast("pick a UID and an employee", "error");
+  if(btn) btn.disabled = true;
+  try{
+    const r = await api("/api/mappings", {method:"POST",
+      body:{device_id:dev||"*", device_uid:uid, employee_ext_id:ext, write_hrms:writeBack()}});
+    let msg = `Mapped UID ${uid} → ${EMP_NAME[ext]||ext}`;
+    if(writeBack()) msg += r.wrote_hrms ? " · saved to HRMS" : " · (HRMS write failed)";
+    toast(msg, "success");
+    await refresh();
+  }catch(e){ toast(e.message, "error"); }
+  finally{ if(btn) btn.disabled = false; }
+}
+function addMapping(btn){
+  save(document.getElementById("m-device").value.trim(),
+       document.getElementById("m-uid").value,
+       document.getElementById("m-emp").value, btn);
+}
+function saveRow(dev, uid, rid, btn){ save(dev, uid, document.getElementById(rid).value, btn); }
+
+async function del(dev,uid){
+  try{ await api(`/api/mappings/${encodeURIComponent(dev)}/${encodeURIComponent(uid)}`,{method:"DELETE"});
+    toast("Removed","info"); refresh(); }catch(e){ toast(e.message,"error"); }
+}
+async function pullHrms(btn){ btn.disabled=true;
+  try{ const r=await api("/api/mappings/sync-hrms",{method:"POST"});
+    toast(`Pulled ${r.result.pulled} mappings from HRMS`,"success"); refresh(); }
+  catch(e){ toast(e.message,"error"); } finally{ btn.disabled=false; } }
+async function importCsv(btn){ const c=document.getElementById("csv").value.trim(); if(!c) return;
+  btn.disabled=true;
+  try{ const r=await api("/api/mappings/import",{method:"POST",body:c});
+    toast(`Imported ${r.result.imported}, ${r.result.errors} errors`, r.result.errors?"info":"success"); refresh(); }
+  catch(e){ toast(e.message,"error"); } finally{ btn.disabled=false; } }
+
+(async function init(){ await Promise.all([loadEmployees(), loadDeviceUsers()]); await refresh(); })();
+</script>
+{% endblock %}

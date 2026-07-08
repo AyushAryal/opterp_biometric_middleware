@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Commands{% endblock %}
+{% block heading %}Command console · control → device{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="field" style="max-width:320px">
+        <label>Device</label>
+        <select id="dev-select" onchange="renderPalette()">
+            {% for d in devices %}<option value="{{ d.id }}">{{ d.id }} ({{ d.driver }})</option>{% endfor %}
+        </select>
+    </div>
+    <label>Commands</label>
+    <div id="palette" class="row"></div>
+    <div class="sub" style="margin-top:.7rem">Commands are queued durably and executed by the service (or immediately when possible).</div>
+</div>
+
+<h2 class="section">Command queue</h2>
+<div class="table-wrap">
+    <table class="data">
+        <thead><tr><th>#</th><th>Device</th><th>Type</th><th>Status</th><th>Result</th><th>By</th><th>When</th></tr></thead>
+        <tbody id="cmd-body"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
+    </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const DEVICES = {{ devices|map(attribute='id')|list|tojson }};
+const CAPS = {{ (devices|map(attribute='capabilities')|list)|tojson }};
+const DANGER = new Set(["restart","clear_attendance"]);
+
+function renderPalette(){
+  const i = document.getElementById("dev-select").selectedIndex;
+  const cmds = (CAPS[i] && CAPS[i].commands) || [];
+  const p = document.getElementById("palette");
+  p.innerHTML = cmds.length ? cmds.map(c =>
+    `<button class="btn ${DANGER.has(c)?'btn-danger':'btn-secondary'} btn-sm" onclick="send('${c}',this)">${c.replace(/_/g,' ')}</button>`
+  ).join("") : '<span class="sub">This device advertises no remote commands.</span>';
+}
+
+async function send(type, btn){
+  const id = document.getElementById("dev-select").value;
+  let payload = {};
+  if(type==="open_door") payload = {seconds: 3};
+  if(type==="live_capture") payload = {timeout: 10, limit: 5};
+  if(DANGER.has(type) && !confirm(`Send "${type}" to ${id}?`)) return;
+  btn.disabled=true;
+  try{ await api("/api/commands",{method:"POST",body:{device_id:id,type,payload}});
+    toast("Queued: "+type,"success"); setTimeout(loadQueue, 800); }
+  catch(e){toast(e.message,"error");} finally{setTimeout(()=>btn.disabled=false,1000);}
+}
+
+async function loadQueue(){
+  try{ const d = await api("/api/commands");
+    document.getElementById("cmd-body").innerHTML = d.commands.length ? d.commands.map(c=>{
+      let res=""; try{ const r=JSON.parse(c.result||"null"); res=r?(r.error||JSON.stringify(r.output)):""; }catch(_){ res=c.result||""; }
+      const badge = c.status==="done"?"success":c.status==="error"?"danger":c.status==="running"?"info":"neutral";
+      return `<tr><td>${c.id}</td><td class="mono">${esc(c.device_id)}</td><td>${esc(c.type)}</td>
+        <td><span class="badge ${badge}">${esc(c.status)}</span></td>
+        <td class="sub mono">${esc((res||"").slice(0,60))}</td><td class="sub">${esc(c.created_by)}</td>
+        <td class="sub">${relTime(c.created_at)}</td></tr>`;
+    }).join("") : '<tr><td colspan="7" class="empty">No commands yet.</td></tr>'; }
+  catch(e){ document.getElementById("cmd-body").innerHTML=`<tr><td colspan="7" class="empty">${esc(e.message)}</td></tr>`; }
+}
+renderPalette();
+skeletonRows(document.getElementById("cmd-body"), 7, 4);
+loadQueue(); setInterval(loadQueue, 5000);
+</script>
+{% endblock %}

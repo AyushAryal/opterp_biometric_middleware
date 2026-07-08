@@ -1,0 +1,40 @@
+<aside class="sidebar">
+    <div class="brand">
+        <span class="brand-mark">⬡</span>
+        <div class="brand-text">
+            <div class="brand-name">Biometric Connector</div>
+            <div class="brand-sub">{{ g_site.name if g_site else 'Fleet' }}</div>
+        </div>
+    </div>
+
+    {% if g_dev_mode %}
+    <div class="dev-pill" title="Serving mock/dump data — no hardware in use">DEV MODE</div>
+    {% endif %}
+
+    <nav class="nav">
+        {% set items = [
+            ('dash', url_for('dashboard'), 'Fleet', 'grid'),
+            ('employees', url_for('employees_page'), 'Employees', 'people'),
+            ('mapping', url_for('mapping_page'), 'Mapping', 'link'),
+            ('prov', url_for('provisioning_page'), 'Provisioning', 'users'),
+            ('cmd', url_for('commands_page'), 'Commands', 'terminal'),
+            ('entries', url_for('entries_page'), 'Attendance', 'list'),
+            ('logs', url_for('logs_page'), 'Logs', 'file'),
+            ('config', url_for('config_page'), 'Settings', 'gear'),
+            ('help', url_for('help_page'), 'Help', 'help'),
+        ] %}
+        {% for key, href, label, icon in items %}
+        <a href="{{ href }}" class="nav-item {% if active == key %}active{% endif %}">
+            <span class="nav-icon">{{ {
+                'grid':'▦','people':'◉','link':'⇄','users':'⇩','terminal':'⌘','list':'☰','file':'❏','gear':'⚙','help':'ⓘ'
+            }[icon] }}</span>
+            <span class="nav-label">{{ label }}</span>
+        </a>
+        {% endfor %}
+    </nav>
+
+    <div class="sidebar-foot">
+        <a href="{{ url_for('logout') }}" class="nav-item"><span class="nav-icon">⏻</span><span class="nav-label">Logout</span></a>
+    </div>
+</aside>
+<div class="scrim" onclick="document.body.classList.remove('nav-open')"></div>

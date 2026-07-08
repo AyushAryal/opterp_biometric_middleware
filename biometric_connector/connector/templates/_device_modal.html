@@ -1,0 +1,38 @@
+{# Shared add/edit device modal — included by dashboard.html and config.html.
+   Driven by static/js/devices.js (openDevice / saveDevice / deleteDevice). #}
+<div class="modal-scrim" id="dev-modal">
+    <div class="modal">
+        <h3 id="dev-modal-title">Add device</h3>
+        <div class="field"><label>Device ID</label><input id="dv-id" placeholder="e.g. gate-1"></div>
+        <div class="field-grid">
+            <div class="field"><label>Driver</label><select id="dv-driver"></select></div>
+            <div class="field"><label>Timezone (IANA)</label><input id="dv-tz" placeholder="site default"></div>
+        </div>
+        <div class="field-grid">
+            <div class="field"><label>IP address</label><input id="dv-ip" placeholder="192.168.1.190"></div>
+            <div class="field"><label>Port</label><input id="dv-port" type="number" value="4370"></div>
+            <div class="field"><label>Timeout (s)</label><input id="dv-timeout" type="number" value="10"></div>
+            <div class="field"><label>Retries</label><input id="dv-retries" type="number" value="3"></div>
+        </div>
+        <div class="field-grid">
+            <div class="field"><label>Username <span class="faint">(HTTP devices, e.g. Hikvision)</span></label><input id="dv-user" placeholder="admin"></div>
+            <div class="field"><label>Password <span class="faint">(comm / HTTP)</span></label><input id="dv-pass" type="password"></div>
+        </div>
+        <div class="field"><label>Flows</label>
+            <div class="row">
+                <label class="row" style="margin:0;gap:.35rem"><input type="checkbox" id="dv-f-att" style="width:auto"> attendance</label>
+                <label class="row" style="margin:0;gap:.35rem"><input type="checkbox" id="dv-f-prov" style="width:auto"> provisioning</label>
+                <label class="row" style="margin:0;gap:.35rem"><input type="checkbox" id="dv-f-tmpl" style="width:auto"> templates</label>
+            </div>
+        </div>
+        <label class="row" style="margin:.5rem 0 0;gap:.35rem"><input type="checkbox" id="dv-enabled" style="width:auto"> enabled</label>
+        <div id="dev-modal-warn" class="sub" style="margin-top:.6rem"></div>
+        <div class="between" style="margin-top:1.1rem">
+            <button class="btn btn-danger btn-sm" id="dv-delete" onclick="deleteDevice()">Delete</button>
+            <div class="row">
+                <button class="btn btn-ghost btn-sm" onclick="closeDevice()">Cancel</button>
+                <button class="btn btn-primary btn-sm" id="dv-save" onclick="saveDevice(this)">Save</button>
+            </div>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Employees{% endblock %}
+{% block heading %}Employees · <span class="mono">{{ hrms.backend }}</span>{% endblock %}
+
+{% block topbar_actions %}
+<input id="q" placeholder="filter…" oninput="filter()" style="width:180px">
+<button class="btn btn-secondary btn-sm" onclick="load(this)">↻ Reload</button>
+{% endblock %}
+
+{% block content %}
+<div class="kpis">
+    <div class="kpi"><div class="n" id="k-total">—</div><div class="l">Employees</div></div>
+    <div class="kpi ok"><div class="n" id="k-mapped">—</div><div class="l">Mapped</div></div>
+    <div class="kpi warn"><div class="n" id="k-unmapped">—</div><div class="l">Needs device id</div></div>
+    <div class="kpi"><div class="n" id="k-shown">—</div><div class="l">Shown</div></div>
+</div>
+
+<div id="hrms-warn"></div>
+
+<div class="table-wrap">
+    <table class="data">
+        <thead><tr><th>Employee</th><th>ID</th><th>Device UID</th><th>Department</th><th>Status</th><th>Mapping</th></tr></thead>
+        <tbody id="emp-body"><tr><td colspan="6" class="empty">Loading employees from HRMS…</td></tr></tbody>
+    </table>
+</div>
+<div id="emp-sentinel" class="sentinel"></div>
+<div id="emp-pager" class="pager"></div>
+<div class="sub" style="margin-top:.7rem">Reads live from your HRMS. “Device UID” is the employee’s
+    <span class="mono">attendance_device_id</span>; employees without one need a mapping.</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let ALL = [];
+const empRow = e => `
+  <tr class="row-in">
+    <td>${esc(e.name)}</td>
+    <td class="mono">${esc(e.ext_id)}</td>
+    <td class="mono">${e.code ? esc(e.code) : '<span class="faint">—</span>'}</td>
+    <td>${esc(e.department) || '<span class="faint">—</span>'}</td>
+    <td><span class="badge ${e.active ? 'success' : 'neutral'}">${e.active ? 'active' : 'inactive'}</span></td>
+    <td>${e.mapped ? '<span class="badge success">mapped</span>'
+                   : '<a class="badge warn" href="/mapping" title="set a mapping">unmapped ↗</a>'}</td>
+  </tr>`;
+
+// lazy: renders 25 rows, auto-extends as you scroll (IntersectionObserver on the sentinel)
+const pager = Pager({
+  tbody: document.getElementById("emp-body"),
+  controls: document.getElementById("emp-pager"),
+  sentinel: document.getElementById("emp-sentinel"),
+  render: empRow, cols: 6, pageSize: 25, mode: "infinite",
+  empty: "No matching employees.",
+});
+
+async function load(btn){
+  if(btn) btn.disabled = true;
+  skeletonRows(document.getElementById("emp-body"), 6, 8);
+  try {
+    const r = await api("/api/employees?all=1");
+    ALL = r.employees || [];
+    document.getElementById("hrms-warn").innerHTML = "";
+    const mapped = ALL.filter(e => e.mapped).length;
+    document.getElementById("k-total").textContent = r.total ?? ALL.length;
+    document.getElementById("k-mapped").textContent = mapped;
+    document.getElementById("k-unmapped").textContent = ALL.length - mapped;
+    filter();
+  } catch (e) {
+    document.getElementById("hrms-warn").innerHTML =
+      `<div class="flash error">Couldn’t reach HRMS: ${esc(e.message)}</div>`;
+    pager.set([]);
+    ["k-total","k-mapped","k-unmapped","k-shown"].forEach(i=>document.getElementById(i).textContent="—");
+  } finally { if(btn) btn.disabled = false; }
+}
+window.filter = debounce(function(){
+  const q = document.getElementById("q").value.toLowerCase();
+  const list = ALL.filter(e => !q || e.name.toLowerCase().includes(q) ||
+    e.ext_id.toLowerCase().includes(q) || (e.code||"").toLowerCase().includes(q));
+  document.getElementById("k-shown").textContent = list.length;
+  pager.set(list);
+}, 180);
+load();
+</script>
+{% endblock %}

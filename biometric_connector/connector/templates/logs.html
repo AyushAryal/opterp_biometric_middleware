@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Logs{% endblock %}
+{% block heading %}Logs{% endblock %}
+
+{% block topbar_actions %}
+<select id="log-file" onchange="load()" style="width:auto">
+    <option value="connector.log">connector.log</option>
+    <option value="sync.log">sync.log</option>
+</select>
+<select id="level" onchange="apply()" style="width:auto">
+    <option value="">All levels</option>
+    <option value="ERROR">Errors</option>
+    <option value="WARNING">Warnings</option>
+    <option value="INFO">Info</option>
+    <option value="DEBUG">Debug</option>
+</select>
+<input id="search" placeholder="search…" style="width:150px" oninput="apply()">
+<label class="row" style="margin:0;gap:.4rem;font-weight:500;color:var(--muted)">
+    <input type="checkbox" id="auto" checked style="width:auto" onchange="toggleAuto()"> auto
+</label>
+<button class="btn btn-ghost btn-sm" onclick="download()">Download</button>
+<button class="btn btn-secondary btn-sm" onclick="load()">Refresh</button>
+{% endblock %}
+
+{% block content %}
+<div class="row" style="margin-bottom:.8rem">
+    <span class="badge danger" id="c-err">0 errors</span>
+    <span class="badge warn" id="c-warn">0 warnings</span>
+    <span class="badge info" id="c-info">0 info</span>
+    <span class="sub" id="c-shown"></span>
+</div>
+<div id="logview" class="logview"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let timer = null, RAW = [];
+
+async function load(){
+  const f = document.getElementById("log-file").value;
+  try {
+    const d = await api("/api/logs?file=" + encodeURIComponent(f) + "&n=500");
+    RAW = d.lines.map(l => l.replace(/\n$/, ""));
+    apply();
+  } catch (e) { toast(e.message, "error"); }
+}
+function levelOf(l){ return (l.match(/\b(ERROR|WARNING|INFO|DEBUG)\b/) || [,""])[1]; }
+function apply(){
+  const lvl = document.getElementById("level").value;
+  const q = document.getElementById("search").value.toLowerCase();
+  let err=0, warn=0, info=0;
+  RAW.forEach(l => { const L=levelOf(l); if(L==="ERROR")err++; else if(L==="WARNING")warn++; else if(L==="INFO")info++; });
+  document.getElementById("c-err").textContent = err + " errors";
+  document.getElementById("c-warn").textContent = warn + " warnings";
+  document.getElementById("c-info").textContent = info + " info";
+  const filtered = RAW.filter(l => (!lvl || levelOf(l)===lvl) && (!q || l.toLowerCase().includes(q)));
+  document.getElementById("c-shown").textContent = `showing ${filtered.length} of ${RAW.length}`;
+  const box = document.getElementById("logview");
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.innerHTML = filtered.map(l => `<div class="logline ${levelOf(l)}">${esc(l)}</div>`).join("")
+    || '<div class="logline">— no matching lines —</div>';
+  if (atBottom && !q && !lvl) box.scrollTop = box.scrollHeight;
+}
+function download(){ window.location = "/api/logs/download?file=" + encodeURIComponent(document.getElementById("log-file").value); }
+function toggleAuto(){ document.getElementById("auto").checked ? start() : stop(); }
+function start(){ stop(); timer = setInterval(load, 3000); }
+function stop(){ if (timer) clearInterval(timer); timer = null; }
+load(); start();
+</script>
+{% endblock %}

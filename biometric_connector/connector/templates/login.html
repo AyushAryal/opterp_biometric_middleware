@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <title>Sign in · Biometric Connector</title>
+</head>
+<body>
+<div class="login-wrap">
+    <div class="login-box">
+        <div class="brand">
+            <span class="brand-mark">⬡</span>
+            <div class="brand-text">
+                <div class="brand-name" style="color:var(--text)">Biometric Connector</div>
+                <div class="brand-sub muted">Device ↔ HRMS bridge</div>
+            </div>
+        </div>
+        {% with msgs = get_flashed_messages(with_categories=True) %}
+          {% for cat, msg in msgs %}<div class="flash {{ cat }}">{{ msg }}</div>{% endfor %}
+        {% endwith %}
+        <form method="POST">
+            <div class="field">
+                <label>Username</label>
+                <input name="username" autocomplete="username" autofocus required>
+            </div>
+            <div class="field">
+                <label>Password</label>
+                <input name="password" type="password" autocomplete="current-password" required>
+            </div>
+            <button class="btn btn-primary" type="submit">Sign in</button>
+        </form>
+    </div>
+</div>
+</body>
+</html>

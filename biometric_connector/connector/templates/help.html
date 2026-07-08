@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Help{% endblock %}
+{% block heading %}Help &amp; operator guide{% endblock %}
+
+{% block content %}
+<div class="doc">
+
+<div class="card">
+    <h3>What this does</h3>
+    <p>This connector reads <b>attendance punches</b> from your biometric devices and files them
+    in your HR system as check-ins — automatically, on a schedule. It can also push your
+    <b>employees onto devices</b> and run device commands. You mostly set it up once, tell it
+    <b>which device user is which employee</b>, and let it run.</p>
+    <div class="callout">Every punch is stored locally first, then sent to the HR system. If the
+    network or HR system is down, nothing is lost — it retries until it succeeds.</div>
+</div>
+
+<h2 class="section">First-time setup</h2>
+<div class="card">
+    <ol class="steps">
+        <li><h3>Check your devices are reachable</h3>
+            Go to <a href="/">Fleet</a>. Each device shows a status dot — green means reachable.
+            Click <b>Test</b> on a device to check the connection right now.</li>
+        <li><h3>Make sure employees exist in the HR system</h3>
+            Open <a href="/employees">Employees</a>. This lists everyone in your HR system and whether
+            each has a <b>Device UID</b> set. People without one show <span class="badge warn">unmapped</span>.</li>
+        <li><h3>Map device users to employees</h3>
+            Open <a href="/mapping">Mapping</a>. The <b>Unmapped device users</b> list shows every
+            ID seen on a device that isn’t linked to an employee yet. For each one, pick the employee
+            from the dropdown and click <b>Save</b>. (If the device shows a name, a likely match is
+            pre-selected for you.)</li>
+        <li><h3>Let it sync</h3>
+            Once mapped, punches sync on their own. To sync immediately, click <b>Sync</b> on the
+            Fleet page. Check <a href="/entries">Attendance</a> to see records marked
+            <span class="badge success">synced</span>.</li>
+    </ol>
+</div>
+
+<h2 class="section">Mapping employees (the important part)</h2>
+<div class="card">
+    <p>A biometric device only knows people by a number (a <b>Device UID</b>, e.g. <code>7</code>).
+    Your HR system knows them by name and an employee ID. <b>Mapping</b> links the two.</p>
+    <ul>
+        <li><b>One-by-one:</b> on <a href="/mapping">Mapping</a>, use the row for each unmapped UID —
+            choose the employee and click <b>Save</b>.</li>
+        <li><b>Already set in HR?</b> If your HR system already has the device id on employee records,
+            click <b>Pull from HRMS</b> to import them all at once.</li>
+        <li><b>Write it back:</b> tick <b>write id back to HRMS</b> before saving to also store the
+            device id on the employee’s record in your HR system.</li>
+        <li><b>Bulk:</b> paste a CSV (<code>device_id,device_uid,employee_ext_id</code>) into the import box.</li>
+    </ul>
+    <div class="callout">Use <code>*</code> as the device when a person carries the same UID across all
+    devices — the mapping then applies everywhere.</div>
+</div>
+
+<h2 class="section">Reading the dashboard</h2>
+<div class="card">
+    <ul>
+        <li><b>Total / Synced / Pending / Dead-letter</b> — punches in total, sent OK, waiting to send,
+            and ones that failed too many times (they need attention, usually an unmapped user).</li>
+        <li><b>Device card</b> — status dot, which flows are on, and what the device supports
+            (<span class="chip cap">capabilities</span>). Controls a device can’t do are hidden automatically.</li>
+        <li><b>Recent activity</b> — the last sync runs and whether they succeeded.</li>
+    </ul>
+</div>
+
+<h2 class="section">Other things you can do</h2>
+<div class="card">
+    <ul>
+        <li><b>Provisioning</b> (<a href="/provisioning">page</a>) — push HR employees onto a device as
+            device users, so you don’t have to enrol names by hand.</li>
+        <li><b>Commands</b> (<a href="/commands">page</a>) — restart a device, sync its clock, clear its
+            log, open a door, etc. Only the commands a device supports are shown.</li>
+        <li><b>Settings</b> (<a href="/config">page</a>) — HR connection, sync timing, and web login.
+            Adding/removing devices is done in <code>config.json</code> or via <code>run.py config set</code>.</li>
+    </ul>
+</div>
+
+<h2 class="section">Troubleshooting</h2>
+<div class="card">
+    <ul>
+        <li><b>Device dot is red / “unreachable”</b> — check the device is powered and on the network,
+            and that the IP/port in Settings are correct. Click <b>Test</b>.</li>
+        <li><b>Punches stuck “pending”</b> — usually the HR connection. Use <b>Test HRMS</b> on the Fleet
+            page; check the URL and API key in Settings.</li>
+        <li><b>A person’s punches never arrive</b> — they’re probably unmapped. Check the
+            <a href="/mapping">Mapping</a> unmapped list and assign them.</li>
+        <li><b>“Dead-letter”</b> — a punch failed 5+ times. Fix the underlying cause (mapping or HR
+            connection); new syncs will pick it up.</li>
+        <li><b>Still stuck?</b> Open <a href="/logs">Logs</a> — the most recent errors are shown in red.</li>
+    </ul>
+</div>
+
+<h2 class="section">Glossary</h2>
+<div class="card">
+    <ul>
+        <li><b>Device UID</b> — the number a device uses for a person.</li>
+        <li><b>Mapping</b> — the link between a Device UID and an employee.</li>
+        <li><b>Flow</b> — a direction of sync: attendance (device→HR), provisioning (HR→device), templates, commands.</li>
+        <li><b>Capability</b> — something a device can do; the app only offers actions a device supports.</li>
+        <li><b>Sync</b> — sending punches to the HR system.</li>
+    </ul>
+</div>
+
+</div>
+{% endblock %}

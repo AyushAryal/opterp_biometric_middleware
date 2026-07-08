@@ -1,13 +1,23 @@
+# secrets & local state
 config/secret.key
 config/config.json
-database/biometric.db
+config/config.local.json
+database/*.db
+database/*.db-*
 logs/
+device_dumps/*.json
+device_mappings.json
+
+# python
 __pycache__/
 *.pyc
 *.pyo
-.env
-.venv/
-venv/
 *.egg-info/
 dist/
 build/
+
+# virtualenvs
+.env
+.venv/
+venv/
+env/

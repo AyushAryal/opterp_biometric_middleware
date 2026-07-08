@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block heading %}Settings{% endblock %}
+
+{% block content %}
+<form method="POST">
+    <div class="card">
+        <div class="card-title">Site</div>
+        <div class="field-grid">
+            <div class="field"><label>Site name</label><input name="site_name" value="{{ cfg.site.name }}"></div>
+            <div class="field"><label>Timezone (IANA)</label><input name="site_timezone" value="{{ cfg.site.timezone }}" placeholder="Asia/Kathmandu"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-title">HRMS backend · <span class="mono">{{ cfg.hrms.backend }}</span></div>
+        <div class="field"><label>URL</label><input name="hrms_url" value="{{ cfg.hrms.connection.url }}" placeholder="https://site.example.com"></div>
+        <div class="field-grid">
+            <div class="field"><label>API key</label><input name="hrms_api_key" placeholder="•••• (unchanged)"></div>
+            <div class="field"><label>API secret</label><input name="hrms_api_secret" type="password" placeholder="•••• (unchanged)"></div>
+            <div class="field"><label>Employee device-id field</label><input name="hrms_device_field" value="{{ cfg.hrms.options.device_id_field }}"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-title">Sync intervals</div>
+        <div class="field-grid">
+            <div class="field"><label>Attendance (seconds)</label><input name="att_interval" type="number" min="10" value="{{ cfg.sync.attendance.interval_seconds }}"></div>
+            <div class="field"><label>Provisioning (seconds)</label><input name="prov_interval" type="number" min="60" value="{{ cfg.sync.provisioning.interval_seconds }}"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-title">Web UI</div>
+        <div class="field-grid">
+            <div class="field"><label>Username</label><input name="web_username" value="{{ cfg.web.username }}"></div>
+            <div class="field"><label>Password</label><input name="web_password" type="password" placeholder="•••• (unchanged)"></div>
+            <div class="field"><label>Port</label><input name="web_port" type="number" value="{{ cfg.web.port }}"></div>
+            <div class="field"><label>Log level</label>
+                <select name="log_level">
+                    {% for l in ['DEBUG','INFO','WARNING','ERROR'] %}
+                    <option value="{{ l }}" {{ 'selected' if cfg.logging.level==l }}>{{ l }}</option>{% endfor %}
+                </select>
+            </div>
+        </div>
+    </div>
+
+    <div class="row">
+        <button class="btn btn-primary" type="submit">Save settings</button>
+        <a class="btn btn-ghost" href="{{ url_for('dashboard') }}">Cancel</a>
+    </div>
+</form>
+
+<div class="card" style="margin-top:1rem">
+    <div class="card-title">
+        <span>Devices ({{ cfg.devices|length }})</span>
+        <button class="btn btn-secondary btn-sm" onclick="openDevice()">＋ Add device</button>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead><tr><th>ID</th><th>Driver</th><th>Address</th><th>Timezone</th><th>Enabled</th><th>Flows</th><th></th></tr></thead>
+            <tbody>
+            {% for d in cfg.devices %}
+                <tr>
+                    <td class="mono">{{ d.id }}</td><td>{{ d.driver }}</td>
+                    <td class="mono">{{ d.connection.ip }}:{{ d.connection.port }}</td><td>{{ d.timezone }}</td>
+                    <td>{% if d.enabled %}<span class="badge success">on</span>{% else %}<span class="badge neutral">off</span>{% endif %}</td>
+                    <td>{% for f,v in d.flows.items() %}{% if v %}<span class="chip on">{{ f }}</span> {% endif %}{% endfor %}</td>
+                    <td><button class="btn btn-ghost btn-sm" onclick="openDevice('{{ d.id }}')">Edit</button></td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <div class="sub" style="margin-top:.7rem">Add or edit devices here or on the Fleet page.
+        Device/flow changes take effect after a service restart.
+        Available drivers: {% for d in drivers %}<span class="chip">{{ d.name }}</span> {% endfor %} ·
+        backends: {% for b in backends %}<span class="chip">{{ b.name }}</span> {% endfor %}</div>
+</div>
+
+{% include "_device_modal.html" %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/devices.js') }}"></script>
+{% endblock %}

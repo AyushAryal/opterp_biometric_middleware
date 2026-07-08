@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <title>{% block title %}Connector{% endblock %} · Biometric Connector</title>
+</head>
+<body>
+<div class="app">
+    {% include "nav.html" %}
+
+    <main class="main">
+        <header class="topbar">
+            <div class="topbar-title">
+                <button class="icon-btn menu-toggle" onclick="document.body.classList.toggle('nav-open')" aria-label="Menu">☰</button>
+                <h1>{% block heading %}{{ self.title() }}{% endblock %}</h1>
+            </div>
+            <div class="topbar-actions">
+                {% block topbar_actions %}{% endblock %}
+                <button class="icon-btn" id="theme-toggle" title="Toggle theme" aria-label="Toggle theme">◐</button>
+            </div>
+        </header>
+
+        <div class="content">
+            {% with msgs = get_flashed_messages(with_categories=True) %}
+              {% for cat, msg in msgs %}
+                <div class="flash {{ cat }}">{{ msg }}</div>
+              {% endfor %}
+            {% endwith %}
+            {% block content %}{% endblock %}
+        </div>
+    </main>
+</div>
+
+<div id="toasts" class="toasts"></div>
+<script src="{{ url_for('static', filename='js/app.js') }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

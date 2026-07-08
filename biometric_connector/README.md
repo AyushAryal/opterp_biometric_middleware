@@ -1,119 +1,91 @@
 # Biometric Connector
 
-Syncs attendance from a **ZK/ZKTeco biometric device** to **ERPNext Employee Checkin** records.
+A **configurable, bidirectional** bridge between biometric devices and an HRMS.
+
+- **Devices are pluggable** — a driver seam (`connector/drivers/`) means any vendor is a
+  new file + registry entry. Ships with `zkteco` (pyzk, UDP/TCP), `hikvision` (ISAPI/HTTP),
+  and `mock` (offline/dump replay).
+- **HRMS is pluggable** — a connector seam (`connector/connectors/`). Ships with `frappe`
+  (Frappe HR / ERPNext). All Frappe field/doctype names are config, not code.
+- **Bidirectional** — attendance up; user provisioning, biometric templates, device
+  commands, and corrections down. Each flow is gated by the device's declared
+  **capabilities**, so heterogeneous fleets just work.
+- **Multi-device** — a fleet of devices per site, one service, per-device/per-flow scheduling.
+
+> Architecture & roadmap: see [INFRASTRUCTURE_PLAN.md](INFRASTRUCTURE_PLAN.md).
 
 ---
 
-## Features
+## Architecture
 
-| Feature | Detail |
-|---|---|
-| Device connection | Retry with configurable backoff |
-| Deduplication | UNIQUE constraint — never double-posts |
-| Retry queue | Exponential back-off, dead-letter after 5 failures |
-| Encrypted secrets | Fernet-encrypted API keys on disk |
-| Web UI | Dashboard, config editor, live log viewer |
-| CLI | `setup`, `sync`, `status`, `test`, `config set` |
-| Systemd ready | Drop-in service file included |
+```
+   CLI · Web UI · REST API            ← control surface
+            │
+      Orchestrator  ──────────────────← per-device / per-flow scheduling + command drain
+            │
+      Sync engine (canonical model)   ← attendance / provisioning / templates / commands / corrections
+       │                     │
+  ★ BiometricDriver     ★ HRMSConnector
+   zkteco · mock          frappe
+       │                     │
+   devices (LAN)         HRMS HTTP API
+```
+
+The engine speaks only the **canonical model** (`connector/models.py`). Everything
+device-specific lives below the driver seam; everything HRMS-specific below the connector
+seam. Each driver/connector advertises `capabilities()`, and the engine only runs flows a
+device actually supports.
+
+### Module layout
+```
+connector/
+  models.py            canonical types + capabilities
+  drivers/             device seam:  base · zkteco · mock · registry
+  connectors/          HRMS seam:    base · frappe · registry
+  engine/              flows: attendance · provisioning · templates · commands · corrections
+  mapping.py           single source of truth for device-uid → employee
+  database.py          SQLite (WAL) buffer, retry queue, device/mapping/command/template state
+  orchestrator.py      the service loop
+  web/                 Flask app factory, routes, capability-aware API
+  cli.py               Click CLI
+config/manager.py      fleet config: devices[] + hrms{} + per-flow sync (auto-migrates old configs)
+```
 
 ---
 
-## Quick Start
+## Quick start
 
 ```bash
-# 1. Clone / copy to server
-cd /opt && git clone <repo> biometric_connector && cd biometric_connector
-
-# 2. Create virtualenv and install
-python3 -m venv .venv
-source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-# 3. First-run wizard (sets secrets, generates encryption key)
-python run.py setup
-
-# 4. Start
-python run.py start
+python run.py setup       # wizard: site tz, first device, HRMS creds, web login
+python run.py start        # orchestrator + web UI on http://SERVER_IP:5000
 ```
 
-The web UI will be at **http://SERVER_IP:5000** (default credentials set in `setup`).
-
----
-
-## Running as a System Service
-
+### Develop with no hardware
 ```bash
-# Copy and enable the service
-sudo cp biometric-connector.service /etc/systemd/system/
-sudo useradd -r -s /sbin/nologin biometric
-sudo chown -R biometric:biometric /opt/biometric_connector
-sudo systemctl daemon-reload
-sudo systemctl enable --now biometric-connector
-
-# Check status
-sudo systemctl status biometric-connector
-sudo journalctl -u biometric-connector -f
+python run.py dump                 # capture real device data (once, if you have a device)
+DEV_MODE=true python run.py start  # every device is served by the mock/dump driver
 ```
 
 ---
 
-## CLI Reference
+## CLI
 
 ```
-python run.py setup            # First-run wizard
-python run.py start            # Start service (daemon + web UI)
-python run.py sync             # One-shot sync, print JSON summary
-python run.py status           # Print DB stats
-python run.py test             # Test device + Frappe connectivity
-python run.py config show      # Show config (secrets masked)
-python run.py config set device.ip 192.168.1.200
-python run.py config set sync.interval_seconds 30
-```
-
----
-
-## Environment Variable Overrides
-
-Any config value can be overridden without touching the config file:
-
-| Variable | Config path |
-|---|---|
-| `BIOMETRIC_DEVICE_IP` | `device.ip` |
-| `BIOMETRIC_DEVICE_PORT` | `device.port` |
-| `BIOMETRIC_FRAPPE_URL` | `frappe.url` |
-| `BIOMETRIC_FRAPPE_API_KEY` | `frappe.api_key` |
-| `BIOMETRIC_FRAPPE_API_SECRET` | `frappe.api_secret` |
-| `BIOMETRIC_WEB_PASSWORD` | `web.password` |
-| `BIOMETRIC_SYNC_INTERVAL` | `sync.interval_seconds` |
-
----
-
-## File Layout
-
-```
-biometric_connector/
-├── run.py                     # Entry point
-├── requirements.txt
-├── biometric-connector.service
-├── config/
-│   ├── config.json            # Encrypted config (do NOT commit)
-│   ├── secret.key             # Encryption key  (do NOT commit)
-│   └── manager.py             # Config load/save/encrypt/validate
-├── connector/
-│   ├── cli.py                 # Click CLI
-│   ├── database.py            # SQLite + WAL + migrations
-│   ├── device.py              # ZK device connection
-│   ├── frappe_client.py       # ERPNext HTTP client
-│   ├── logger.py              # Rotating log setup
-│   ├── security.py            # HMAC signing, secret generation
-│   ├── service.py             # Scheduler + signal handling
-│   ├── sync.py                # Core sync engine
-│   └── web.py                 # Flask web UI
-├── database/
-│   └── biometric.db           # SQLite DB
-└── logs/
-    ├── connector.log
-    └── sync.log
+python run.py setup                       first-run wizard
+python run.py start                       run orchestrator + web UI
+python run.py sync --flow attendance      run one flow once (attendance|provisioning|templates|commands|corrections)
+python run.py sync --device gate-1        limit to one device
+python run.py status                      DB stats + device state
+python run.py test [--device ID]          device + HRMS connectivity
+python run.py devices                     list configured devices
+python run.py drivers                     list available drivers / HRMS backends
+python run.py dump [--name X] [--list]    capture device data for offline replay
+python run.py config show
+python run.py config set hrms.connection.url https://site.example.com
+python run.py config set devices.0.connection.ip 192.168.1.200
 ```
 
 ---
@@ -122,27 +94,54 @@ biometric_connector/
 
 | Path | Description |
 |---|---|
-| `/` | Dashboard — stats + quick actions |
-| `/config` | Edit all settings (password protected) |
-| `/logs` | Live rotating log viewer |
+| `/` | Fleet dashboard — KPIs, device cards (status + capabilities + flow state), recent runs |
+| `/devices/<id>` | Device detail — info, capabilities, live users, control commands, runs |
+| `/mapping` | Device-uid ↔ employee mapping: unmapped queue, HRMS pull, CSV import/export |
+| `/provisioning` | Push HRMS employees onto devices |
+| `/commands` | Capability-gated command console + durable queue |
+| `/entries` | Attendance records |
+| `/logs` | Live log viewer |
+| `/config` | Settings |
+
+The UI is theme-aware (light/dark) and disables controls a device can't perform.
 
 ---
 
-## Security Notes
+## Configuration shape
 
-- `config/secret.key` must be **chmod 600** and excluded from version control.
-- The web UI uses session-based auth; set a strong password in `setup`.
-- API keys are stored Fernet-encrypted; only the local key file can decrypt them.
-- The systemd unit runs as an unprivileged `biometric` user.
+```jsonc
+{
+  "site":   { "name": "HQ", "timezone": "Asia/Kathmandu" },
+  "devices": [
+    { "id": "gate-1", "driver": "zkteco", "enabled": true,
+      "connection": { "ip": "192.168.1.190", "port": 4370 },
+      "timezone": "Asia/Kathmandu",
+      "flows": { "attendance": true, "provisioning": false, "templates": false } }
+  ],
+  "hrms": {
+    "backend": "frappe",
+    "connection": { "url": "", "api_key": "ENC:…", "api_secret": "ENC:…" },
+    "options": { "checkin_doctype": "Employee Checkin", "device_id_field": "attendance_device_id" }
+  },
+  "sync": {
+    "attendance":   { "interval_seconds": 60,   "clear_device_after_sync": false },
+    "provisioning": { "interval_seconds": 3600, "delete_stale": false },
+    "templates":    { "interval_seconds": 3600 },
+    "commands":     { "poll_seconds": 15 }
+  }
+}
+```
+
+Secrets (HRMS keys, web password, device passwords) are Fernet-encrypted on disk;
+`config/secret.key` is git-ignored and chmod 600. Legacy `device{}`/`frappe{}` configs and
+old databases are migrated automatically on first load.
 
 ---
 
-## Troubleshooting
+## Run as a service
 
-| Symptom | Fix |
-|---|---|
-| `pyzk not installed` | `pip install pyzk` |
-| Device timeout | Check IP, port 4370 reachable, device not busy |
-| `No employee mapping` | Set `attendance_device_id` on the ERPNext Employee record |
-| Frappe 401 | Regenerate API key/secret in ERPNext and re-run `setup` |
-| Records stuck pending | Check `sync.log` — may be dead-lettered after 5 failures |
+```bash
+sudo cp biometric-connector.service /etc/systemd/system/
+sudo systemctl enable --now biometric-connector
+sudo journalctl -u biometric-connector -f
+```

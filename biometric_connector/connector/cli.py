@@ -1,15 +1,15 @@
 """
-connector/cli.py — Command-line interface.
+connector/cli.py — command-line interface.
 
-Commands
---------
-  setup       Interactive first-run wizard (generates key, sets secrets)
-  start       Start the sync service (+ web UI)
-  sync        Run one sync cycle and exit
-  status      Print current stats from the local DB
-  test        Test device and Frappe connections
-  config show Show current config (secrets masked)
-  config set  Set a config value from the command line
+    setup     first-run wizard
+    start     run the orchestrator (all devices + flows + web UI)
+    sync      run one flow once (--device, --flow)
+    status    DB stats
+    test      connectivity (device + HRMS)
+    devices   list configured devices
+    drivers   list available device drivers / HRMS backends
+    dump      capture real device data for offline replay
+    config    show / set configuration
 """
 from __future__ import annotations
 
@@ -24,33 +24,32 @@ from connector.logger import setup as log_setup
 
 @click.group()
 def cli():
-    """Biometric ↔ ERPNext connector."""
+    """Biometric ↔ HRMS connector."""
 
 
-# ─────────────────────────────────────────────────────────────
-# setup
-# ─────────────────────────────────────────────────────────────
-
+# ── setup ───────────────────────────────────────────────────────
 @cli.command()
 def setup():
     """Interactive first-run wizard."""
-    click.echo("\n⬡  Biometric Connector — Setup Wizard\n" + "─" * 40)
-
+    click.echo("\n⬡  Biometric Connector — Setup\n" + "─" * 42)
     cfg = cfg_mgr.load()
+    dev = cfg["devices"][0]
+    hrms = cfg["hrms"]["connection"]
 
-    def _ask(prompt, default, secret=False):
-        kw = {"default": default, "hide_input": secret, "show_default": not secret}
-        return click.prompt(prompt, **kw)
+    def ask(p, default, secret=False):
+        return click.prompt(p, default=default, hide_input=secret, show_default=not secret)
 
-    cfg["device"]["ip"]             = _ask("Device IP",            cfg["device"]["ip"])
-    cfg["device"]["port"]           = int(_ask("Device Port",      cfg["device"]["port"]))
-    cfg["frappe"]["url"]            = _ask("Frappe URL",           cfg["frappe"]["url"])
-    cfg["frappe"]["api_key"]        = _ask("Frappe API Key",       cfg["frappe"]["api_key"],   secret=True)
-    cfg["frappe"]["api_secret"]     = _ask("Frappe API Secret",    cfg["frappe"]["api_secret"],secret=True)
-    cfg["web"]["username"]          = _ask("Web UI username",      cfg["web"]["username"])
-    cfg["web"]["password"]          = _ask("Web UI password",      cfg["web"]["password"],     secret=True)
+    cfg["site"]["timezone"] = ask("Site timezone (IANA, e.g. Asia/Kathmandu)", cfg["site"]["timezone"])
+    dev["id"] = ask("Device id", dev["id"])
+    dev["driver"] = ask("Device driver", dev["driver"])
+    dev["connection"]["ip"] = ask("Device IP", dev["connection"]["ip"])
+    dev["connection"]["port"] = int(ask("Device port", dev["connection"]["port"]))
+    hrms["url"] = ask("HRMS (Frappe) URL", hrms["url"])
+    hrms["api_key"] = ask("Frappe API key", hrms["api_key"], secret=True)
+    hrms["api_secret"] = ask("Frappe API secret", hrms["api_secret"], secret=True)
+    cfg["web"]["username"] = ask("Web username", cfg["web"]["username"])
+    cfg["web"]["password"] = ask("Web password", cfg["web"]["password"], secret=True)
 
-    # Generate Flask secret key if missing
     if not cfg["web"].get("secret_key"):
         from connector.security import generate_secret
         cfg["web"]["secret_key"] = generate_secret()
@@ -61,58 +60,58 @@ def setup():
         for e in errors:
             click.echo(f"   • {e}", err=True)
         sys.exit(1)
-
     cfg_mgr.save(cfg)
-    click.echo("\n✅  Config saved and secrets encrypted.")
-    click.echo("    Run:  python run.py\n")
+    click.echo("\n✅  Config saved and secrets encrypted. Run:  python run.py start\n")
 
 
-# ─────────────────────────────────────────────────────────────
-# start
-# ─────────────────────────────────────────────────────────────
-
+# ── start ───────────────────────────────────────────────────────
 @cli.command()
 def start():
-    """Start the sync service."""
+    """Start the orchestrator (devices + flows + web UI)."""
     cfg = cfg_mgr.load()
     errors = cfg_mgr.validate(cfg)
     if errors:
-        click.echo("❌  Config errors — run `python -m connector.cli setup`:", err=True)
+        click.echo("❌  Config errors — run `python run.py setup`:", err=True)
         for e in errors:
             click.echo(f"   • {e}", err=True)
         sys.exit(1)
-
-    log_cfg = cfg.get("logging", {})
-    log_setup(
-        level=log_cfg.get("level", "INFO"),
-        max_bytes=int(log_cfg.get("max_bytes", 5_242_880)),
-        backup_count=int(log_cfg.get("backup_count", 5)),
-    )
-
-    from connector.service import run
+    lc = cfg.get("logging", {})
+    log_setup(lc.get("level", "INFO"), int(lc.get("max_bytes", 5_242_880)), int(lc.get("backup_count", 5)))
+    from connector.orchestrator import run
     run(cfg)
 
 
-# ─────────────────────────────────────────────────────────────
-# sync
-# ─────────────────────────────────────────────────────────────
-
+# ── sync (one-shot) ─────────────────────────────────────────────
 @cli.command(name="sync")
-def sync_once():
-    """Run one sync cycle and exit."""
+@click.option("--device", "device_id", default=None, help="Device id (default: all enabled)")
+@click.option("--flow", type=click.Choice(["attendance", "provisioning", "templates", "commands", "corrections"]),
+              default="attendance")
+def sync_once(device_id, flow):
+    """Run one flow once and print a JSON summary."""
     cfg = cfg_mgr.load()
     log_setup(cfg.get("logging", {}).get("level", "INFO"))
     from connector import database as db
-    from connector.sync import run_sync
+    from connector.connectors import build_connector
+    from connector.drivers import build_driver
+    from connector.engine import attendance, commands, corrections, provisioning, templates
     db.initialise()
-    summary = run_sync(cfg)
-    click.echo(json.dumps(summary, indent=2, default=str))
+
+    if flow == "commands":
+        click.echo(json.dumps({"processed": commands.drain(cfg)}, indent=2))
+        return
+    if flow == "corrections":
+        click.echo(json.dumps(corrections.run(build_connector(cfg["hrms"]), cfg), indent=2, default=str))
+        return
+
+    devices = [cfg_mgr.get_device(cfg, device_id)] if device_id else cfg_mgr.enabled_devices(cfg)
+    runner = {"attendance": attendance.run, "provisioning": provisioning.run, "templates": templates.run}[flow]
+    out = []
+    for d in filter(None, devices):
+        out.append(runner(build_driver(d), build_connector(cfg["hrms"]), cfg))
+    click.echo(json.dumps(out, indent=2, default=str))
 
 
-# ─────────────────────────────────────────────────────────────
-# status
-# ─────────────────────────────────────────────────────────────
-
+# ── status ──────────────────────────────────────────────────────
 @cli.command()
 def status():
     """Show DB stats."""
@@ -120,87 +119,131 @@ def status():
     db.initialise()
     with db.get_connection() as conn:
         stats = db.get_stats(conn)
+        stats["devices"] = db.list_devices(conn)
     click.echo(json.dumps(stats, indent=2, default=str))
 
 
-# ─────────────────────────────────────────────────────────────
-# test
-# ─────────────────────────────────────────────────────────────
-
+# ── test ────────────────────────────────────────────────────────
 @cli.command()
-@click.option("--device/--no-device", default=True)
-@click.option("--frappe/--no-frappe", default=True)
-def test(device, frappe):
-    """Test connectivity to device and/or Frappe."""
+@click.option("--device", "device_id", default=None)
+def test(device_id):
+    """Test device and HRMS connectivity."""
     cfg = cfg_mgr.load()
+    from connector.connectors import build_connector
+    from connector.drivers import build_driver
 
-    if device:
-        from connector.device import test_connection
-        result = test_connection(
-            ip=cfg["device"]["ip"],
-            port=int(cfg["device"]["port"]),
-            timeout=int(cfg["device"]["timeout"]),
-        )
-        ok = "✅" if result["ok"] else "❌"
-        click.echo(f"\nDevice {ok}")
-        click.echo(json.dumps(result, indent=2))
+    devices = [cfg_mgr.get_device(cfg, device_id)] if device_id else cfg_mgr.enabled_devices(cfg)
+    for d in filter(None, devices):
+        r = build_driver(d).test_connection()
+        click.echo(f"\nDevice {d['id']} {'✅' if r.ok else '❌'}")
+        click.echo(json.dumps(r.to_dict(), indent=2, default=str))
 
-    if frappe:
-        from connector.frappe_client import FrappeClient
-        client = FrappeClient(
-            url=cfg["frappe"]["url"],
-            api_key=cfg["frappe"]["api_key"],
-            api_secret=cfg["frappe"]["api_secret"],
-        )
-        result = client.ping()
-        ok = "✅" if result["ok"] else "❌"
-        click.echo(f"\nFrappe {ok}")
-        click.echo(json.dumps(result, indent=2))
+    r = build_connector(cfg["hrms"]).test_connection()
+    click.echo(f"\nHRMS {'✅' if r.ok else '❌'}")
+    click.echo(json.dumps(r.to_dict(), indent=2, default=str))
 
 
-# ─────────────────────────────────────────────────────────────
-# config subgroup
-# ─────────────────────────────────────────────────────────────
+# ── devices / drivers ───────────────────────────────────────────
+@cli.command(name="devices")
+def list_devices_cmd():
+    """List configured devices."""
+    cfg = cfg_mgr.load()
+    for d in cfg["devices"]:
+        flows = ",".join(k for k, v in d.get("flows", {}).items() if v)
+        state = "enabled" if d.get("enabled", True) else "disabled"
+        click.echo(f"  • {d['id']:<16} {d['driver']:<8} {state:<8} flows=[{flows}] "
+                   f"{d.get('connection', {}).get('ip', '')}")
 
+
+@cli.command(name="drivers")
+def list_drivers_cmd():
+    """List available device drivers and HRMS backends."""
+    from connector.connectors import available_connectors
+    from connector.drivers import available_drivers
+    click.echo("Device drivers:")
+    for d in available_drivers():
+        click.echo(f"  • {d['name']:<10} {d['display_name']}")
+    click.echo("HRMS backends:")
+    for c in available_connectors():
+        click.echo(f"  • {c['name']:<10} {c['display_name']}")
+
+
+# ── dump ────────────────────────────────────────────────────────
+@cli.command(name="dump")
+@click.option("--name", "-n", default=None)
+@click.option("--device", "device_id", default=None)
+@click.option("--list", "list_", is_flag=True)
+def dump_cmd(name, device_id, list_):
+    """Capture real device data for offline (DEV_MODE) replay."""
+    from connector.device_dump import capture_device_data, list_device_dumps
+    if list_:
+        for d in list_device_dumps():
+            click.echo(f"  • {d['filename']}  users={d.get('user_count',0)} entries={d.get('entry_count',0)} "
+                       f"captured={d.get('captured_at','?')}")
+        return
+    cfg = cfg_mgr.load()
+    device = cfg_mgr.get_device(cfg, device_id) if device_id else cfg["devices"][0]
+    try:
+        dump = capture_device_data(device, filename=name)
+        click.echo(f"✅  Captured {dump['metadata']['user_count']} users, "
+                   f"{dump['metadata']['entry_count']} entries.")
+        click.echo("    Replay with:  DEV_MODE=true python run.py start")
+    except Exception as exc:
+        click.echo(f"❌  Capture failed: {exc}", err=True)
+        sys.exit(1)
+
+
+# ── config ──────────────────────────────────────────────────────
 @cli.group(name="config")
 def config_grp():
     """View or update configuration."""
 
 
+def _mask(cfg: dict) -> dict:
+    m = json.loads(json.dumps(cfg))
+    for k in ("api_key", "api_secret"):
+        v = m.get("hrms", {}).get("connection", {}).get(k)
+        if v:
+            m["hrms"]["connection"][k] = v[:4] + "••••"
+    for k in ("password", "secret_key"):
+        if m.get("web", {}).get(k):
+            m["web"][k] = "••••"
+    for d in m.get("devices", []):
+        if d.get("connection", {}).get("password"):
+            d["connection"]["password"] = "••••"
+    return m
+
+
 @config_grp.command(name="show")
 def config_show():
-    """Print current config (secrets masked)."""
-    cfg = cfg_mgr.load()
-    masked = json.loads(json.dumps(cfg))
-    for field in ["api_key", "api_secret"]:
-        v = masked["frappe"].get(field, "")
-        if v:
-            masked["frappe"][field] = v[:4] + "••••••••"
-    for field in ["password", "secret_key"]:
-        v = masked["web"].get(field, "")
-        if v:
-            masked["web"][field] = "••••••••"
-    click.echo(json.dumps(masked, indent=2))
+    """Print config with secrets masked."""
+    click.echo(json.dumps(_mask(cfg_mgr.load()), indent=2))
 
 
 @config_grp.command(name="set")
-@click.argument("key")     # e.g. device.ip
+@click.argument("key")
 @click.argument("value")
 def config_set(key, value):
-    """Set a config value by dotted key, e.g. device.ip 192.168.1.200"""
+    """Set a value by dotted path, e.g.  hrms.connection.url  or  devices.0.connection.ip"""
     cfg = cfg_mgr.load()
+    node = cfg
     parts = key.split(".")
-    if len(parts) != 2:
-        click.echo("Key must be in section.field format, e.g. device.ip", err=True)
+    try:
+        for p in parts[:-1]:
+            node = node[int(p)] if p.isdigit() else node[p]
+        last = parts[-1]
+        cur = node[int(last)] if last.isdigit() else node.get(last) if isinstance(node, dict) else None
+        if isinstance(cur, bool):
+            value = value.lower() in ("1", "true", "yes", "on")
+        elif isinstance(cur, int):
+            value = int(value)
+        if last.isdigit():
+            node[int(last)] = value
+        else:
+            node[last] = value
+    except (KeyError, IndexError, ValueError) as exc:
+        click.echo(f"Invalid key path '{key}': {exc}", err=True)
         sys.exit(1)
-    section, field = parts
-    if section not in cfg:
-        click.echo(f"Unknown section: {section}", err=True)
-        sys.exit(1)
-    existing = cfg[section].get(field)
-    if isinstance(existing, int):
-        value = int(value)
-    cfg[section][field] = value
     cfg_mgr.save(cfg)
     click.echo(f"✅  {key} = {value}")
 
