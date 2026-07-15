@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 from pathlib import Path
 
 from flask import jsonify, redirect, render_template, request, session, url_for, flash
@@ -51,6 +52,21 @@ def _device_view(cfg: dict, d: dict, state: dict | None) -> dict:
 
 def _driver_names() -> list[str]:
     return [d["name"] for d in available_drivers()]
+
+
+_EMP_CACHE = {"at": 0.0, "names": {}}
+
+def _employee_names() -> dict:
+    """{ext_id: employee_name} from the HRMS, cached ~5 min. Best-effort — never raises."""
+    if _EMP_CACHE["names"] and (time.time() - _EMP_CACHE["at"] < 300):
+        return _EMP_CACHE["names"]
+    try:
+        emps = build_connector(cfg_mgr.load()["hrms"]).list_employees()
+        _EMP_CACHE["names"] = {e.ext_id: e.name for e in emps}
+        _EMP_CACHE["at"] = time.time()
+    except Exception as exc:
+        log.warning("employee name cache refresh failed: %s", exc)
+    return _EMP_CACHE["names"]
 
 
 def _device_from_payload(d: dict, existing: dict | None) -> dict:
@@ -232,12 +248,22 @@ def register_routes(app, cfg: dict):
         }
         synced = {"synced": True, "pending": False}.get(f["status"])
         c = cfg_mgr.load()
+        names = _employee_names()
         with db.get_connection() as conn:
             rows, total = db.list_attendances(conn, limit, offset, f["device"], synced,
                                               f["direction"], f["uid"], f["since"], f["until"])
+            # device dropdown must reflect the ids actually present in the data, not just config
+            device_ids = sorted(set([d["id"] for d in c["devices"]]) | set(db.distinct_device_ids(conn)))
+            # resolve names: row ext_id, else mapping (device_uid → ext_id), then ext_id → employee name
+            mp = {}
+            for m in db.list_mappings(conn):
+                mp[(m["device_id"], m["device_uid"])] = m["employee_ext_id"]
+        for r in rows:
+            ext = r.get("employee_ext_id") or mp.get((r["device_id"], r["device_uid"])) or mp.get(("*", r["device_uid"]))
+            r["employee_ext_id"] = ext
+            r["employee_name"] = names.get(ext) if ext else None
         return render_template("entries.html", active="entries", entries=rows, total=total,
-                               limit=limit, offset=offset, f=f,
-                               devices=[d["id"] for d in c["devices"]])
+                               limit=limit, offset=offset, f=f, devices=device_ids)
 
     @app.route("/logs")
     @login_required

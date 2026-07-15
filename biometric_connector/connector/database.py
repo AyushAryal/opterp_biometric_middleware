@@ -359,6 +359,11 @@ def list_attendances(conn, limit=100, offset=0, device_id=None, synced=None,
     return [dict(r) for r in rows], total
 
 
+def distinct_device_ids(conn) -> list[str]:
+    return [r["device_id"] for r in
+            conn.execute("SELECT DISTINCT device_id FROM attendances ORDER BY device_id").fetchall()]
+
+
 def attendance_activity(conn, days: int = 14) -> list[dict]:
     """Punches ingested per day (by server ingest time), synced vs total — for charts."""
     cutoff = f"-{int(days)} days"

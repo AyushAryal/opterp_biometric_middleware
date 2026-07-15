@@ -60,7 +60,11 @@
             <tr class="row-in">
                 <td class="mono">{{ e.device_id }}</td>
                 <td class="mono">{{ e.device_uid }}</td>
-                <td>{{ e.employee_ext_id or '—' }}</td>
+                <td>
+                    {% if e.employee_name %}{{ e.employee_name }} <span class="faint mono">{{ e.employee_ext_id }}</span>
+                    {% elif e.employee_ext_id %}<span class="mono">{{ e.employee_ext_id }}</span>
+                    {% else %}<span class="faint">unmapped</span>{% endif %}
+                </td>
                 <td><span class="badge {{ 'info' if e.direction=='IN' else 'neutral' }}">{{ e.direction }}</span></td>
                 <td class="sub" data-abs="{{ e.punch_time }}">{{ e.punch_time }}</td>
                 <td>{% if e.synced %}<span class="badge success">synced</span>{% else %}<span class="badge warn">pending</span>{% endif %}</td>
