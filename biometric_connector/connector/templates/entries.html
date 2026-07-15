@@ -35,51 +35,60 @@
     </div>
 </form>
 
-{% set qparts = [] %}
-{% if f.device %}{% set _ = qparts.append('device=' ~ (f.device|urlencode)) %}{% endif %}
-{% if f.status %}{% set _ = qparts.append('status=' ~ (f.status|urlencode)) %}{% endif %}
-{% if f.direction %}{% set _ = qparts.append('direction=' ~ (f.direction|urlencode)) %}{% endif %}
-{% if f.uid %}{% set _ = qparts.append('uid=' ~ (f.uid|urlencode)) %}{% endif %}
-{% if f.since %}{% set _ = qparts.append('since=' ~ (f.since|urlencode)) %}{% endif %}
-{% if f.until %}{% set _ = qparts.append('until=' ~ (f.until|urlencode)) %}{% endif %}
-{% set base_qs = qparts|join('&') %}
-
-<div class="between" style="margin-bottom:1rem">
-    <span class="sub">{{ total }} records{% if base_qs %} · filtered{% endif %} · showing {{ offset+1 if entries else 0 }}–{{ offset + entries|length }}</span>
-    <div class="row">
-        {% if offset > 0 %}<a class="btn btn-ghost btn-sm" href="?{{ base_qs }}{% if base_qs %}&{% endif %}offset={{ offset-limit if offset-limit>0 else 0 }}&limit={{ limit }}">← Newer</a>{% endif %}
-        {% if offset + limit < total %}<a class="btn btn-ghost btn-sm" href="?{{ base_qs }}{% if base_qs %}&{% endif %}offset={{ offset+limit }}&limit={{ limit }}">Older →</a>{% endif %}
-    </div>
+<div class="between" style="margin-bottom:.6rem">
+    <span class="sub" id="ecount">loading…</span>
+    <span class="sub faint">scroll to load more</span>
 </div>
 
-<div class="table-wrap">
+<div class="table-wrap table-scroll" id="scroll">
     <table class="data">
         <thead><tr><th>Device</th><th>UID</th><th>Employee</th><th>Direction</th><th>Punch time</th><th>Status</th><th>Ref / error</th></tr></thead>
-        <tbody>
-        {% for e in entries %}
-            <tr class="row-in">
-                <td class="mono">{{ e.device_id }}</td>
-                <td class="mono">{{ e.device_uid }}</td>
-                <td>
-                    {% if e.employee_name %}{{ e.employee_name }} <span class="faint mono">{{ e.employee_ext_id }}</span>
-                    {% elif e.employee_ext_id %}<span class="mono">{{ e.employee_ext_id }}</span>
-                    {% else %}<span class="faint">unmapped</span>{% endif %}
-                </td>
-                <td><span class="badge {{ 'info' if e.direction=='IN' else 'neutral' }}">{{ e.direction }}</span></td>
-                <td class="sub" data-abs="{{ e.punch_time }}">{{ e.punch_time }}</td>
-                <td>{% if e.synced %}<span class="badge success">synced</span>{% else %}<span class="badge warn">pending</span>{% endif %}</td>
-                <td class="sub mono">{{ e.hrms_ref or e.error_message or '' }}</td>
-            </tr>
-        {% else %}
-            <tr><td colspan="7" class="empty">No records match these filters.</td></tr>
-        {% endfor %}
-        </tbody>
+        <tbody id="ebody"></tbody>
     </table>
+    <div id="esentinel" class="sentinel"></div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-document.querySelectorAll("[data-abs]").forEach(e => e.textContent = fmtTime(e.dataset.abs));
+const SCROLL = document.getElementById("scroll");
+const BODY = document.getElementById("ebody");
+const params = new URLSearchParams(window.location.search);
+const LIMIT = 100;
+let offset = 0, total = null, loading = false, done = false;
+
+const rowHtml = e => `<tr class="row-in">
+  <td class="mono">${esc(e.device_id)}</td>
+  <td class="mono">${esc(e.device_uid)}</td>
+  <td>${e.employee_name ? esc(e.employee_name) + ' <span class="faint mono">' + esc(e.employee_ext_id) + '</span>'
+       : (e.employee_ext_id ? '<span class="mono">' + esc(e.employee_ext_id) + '</span>' : '<span class="faint">unmapped</span>')}</td>
+  <td><span class="badge ${e.direction === 'IN' ? 'info' : 'neutral'}">${esc(e.direction)}</span></td>
+  <td class="sub">${fmtTime(e.punch_time)}</td>
+  <td>${e.synced ? '<span class="badge success">synced</span>' : '<span class="badge warn">pending</span>'}</td>
+  <td class="sub mono">${esc(e.hrms_ref || e.error_message || '')}</td>
+</tr>`;
+
+async function loadMore() {
+  if (loading || done) return;
+  loading = true;
+  const qs = new URLSearchParams(params); qs.set("limit", LIMIT); qs.set("offset", offset);
+  try {
+    const r = await api("/api/entries?" + qs.toString());
+    total = r.total;
+    if (offset === 0) BODY.innerHTML = "";              // clear skeleton
+    BODY.insertAdjacentHTML("beforeend", r.rows.map(rowHtml).join(""));
+    offset += r.rows.length;
+    if (r.rows.length < LIMIT || offset >= total) done = true;
+    document.getElementById("ecount").textContent =
+      total === 0 ? "no records match these filters" : `showing ${offset} of ${total}`;
+    if (total === 0) BODY.innerHTML = '<tr><td colspan="7" class="empty">No records match these filters.</td></tr>';
+  } catch (e) { toast(e.message, "error"); done = true; }
+  finally { loading = false; }
+}
+
+skeletonRows(BODY, 7, 12);
+new IntersectionObserver(es => { if (es[0].isIntersecting) loadMore(); },
+                         { root: SCROLL, rootMargin: "250px" }).observe(document.getElementById("esentinel"));
+loadMore();
 </script>
 {% endblock %}

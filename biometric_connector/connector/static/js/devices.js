@@ -23,6 +23,7 @@
     $("dv-timeout").value = c.timeout || 10; $("dv-retries").value = c.retries || 3;
     $("dv-user").value = c.username || "";
     $("dv-pass").value = ""; $("dv-pass").placeholder = c.password ? "unchanged" : "";
+    if ($("dv-clearpass")) $("dv-clearpass").checked = false;
     const f = d.flows || {};
     $("dv-f-att").checked = d.id ? !!f.attendance : true;   // new devices default attendance on
     $("dv-f-prov").checked = !!f.provisioning; $("dv-f-tmpl").checked = !!f.templates;
@@ -56,6 +57,7 @@
         timeout: +$("dv-timeout").value, retries: +$("dv-retries").value,
         username: $("dv-user").value.trim(), password: $("dv-pass").value },
       flows: { attendance: $("dv-f-att").checked, provisioning: $("dv-f-prov").checked, templates: $("dv-f-tmpl").checked },
+      clear_password: $("dv-clearpass") ? $("dv-clearpass").checked : false,
     };
   }
 

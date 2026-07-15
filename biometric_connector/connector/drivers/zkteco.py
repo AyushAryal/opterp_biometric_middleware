@@ -43,12 +43,14 @@ except ImportError:  # pragma: no cover
     ZK_AVAILABLE = False
     log.warning("pyzk not installed — ZKTeco driver will be unavailable")
 
-# ZK status byte → canonical direction
+# ZK "punch" code → canonical direction (this is the real in/out field; the record's
+# "status" byte is a verify/state flag and is usually constant, so must NOT be used).
+#   0 Check-In · 1 Check-Out · 2 Break-Out · 3 Break-In · 4 Overtime-In · 5 Overtime-Out
 _PUNCH_MAP: dict[int, Direction] = {
     0: Direction.IN,
     1: Direction.OUT,
-    2: Direction.IN,     # break-out on some firmwares; treat as IN
-    3: Direction.OUT,
+    2: Direction.OUT,
+    3: Direction.IN,
     4: Direction.IN,
     5: Direction.OUT,
 }
@@ -191,13 +193,16 @@ class ZKTecoDriver(BiometricDriver):
             if key in seen:
                 continue
             seen.add(key)
+            code = getattr(r, "punch", None)
+            if code is None:              # rare firmwares don't populate punch → fall back
+                code = r.status
             events.append(PunchEvent(
                 device_id=self.device_id,
                 device_uid=uid,
                 timestamp=ts,
-                direction=_PUNCH_MAP.get(r.status, Direction.UNKNOWN),
+                direction=_PUNCH_MAP.get(code, Direction.UNKNOWN),
                 raw_status=r.status,
-                raw={"punch": getattr(r, "punch", None)},
+                raw={"punch": getattr(r, "punch", None), "status": r.status},
             ))
         log.info("%s: fetched %d unique punches", self.device_id, len(events))
         return events

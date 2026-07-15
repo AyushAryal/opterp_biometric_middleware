@@ -87,6 +87,8 @@ def _device_from_payload(d: dict, existing: dict | None) -> dict:
     pw = inc.get("password")
     if pw and "•" not in pw and pw != "********":
         conn["password"] = pw
+    if d.get("clear_password"):
+        conn["password"] = ""   # explicit clear (blank field alone means "keep")
 
     flows = dict(base.get("flows", {}))
     for k in ("attendance", "provisioning", "templates"):
@@ -246,24 +248,35 @@ def register_routes(app, cfg: dict):
             "until": a.get("until") or None,
             "status": a.get("status") or None,   # synced|pending
         }
-        synced = {"synced": True, "pending": False}.get(f["status"])
         c = cfg_mgr.load()
-        names = _employee_names()
         with db.get_connection() as conn:
-            rows, total = db.list_attendances(conn, limit, offset, f["device"], synced,
-                                              f["direction"], f["uid"], f["since"], f["until"])
-            # device dropdown must reflect the ids actually present in the data, not just config
             device_ids = sorted(set([d["id"] for d in c["devices"]]) | set(db.distinct_device_ids(conn)))
-            # resolve names: row ext_id, else mapping (device_uid → ext_id), then ext_id → employee name
-            mp = {}
-            for m in db.list_mappings(conn):
-                mp[(m["device_id"], m["device_uid"])] = m["employee_ext_id"]
+        # rows are lazy-loaded by the page via /api/entries (infinite scroll)
+        return render_template("entries.html", active="entries", f=f, devices=device_ids)
+
+    def _resolve_names(conn, rows):
+        names = _employee_names()
+        mp = {(m["device_id"], m["device_uid"]): m["employee_ext_id"] for m in db.list_mappings(conn)}
         for r in rows:
             ext = r.get("employee_ext_id") or mp.get((r["device_id"], r["device_uid"])) or mp.get(("*", r["device_uid"]))
             r["employee_ext_id"] = ext
             r["employee_name"] = names.get(ext) if ext else None
-        return render_template("entries.html", active="entries", entries=rows, total=total,
-                               limit=limit, offset=offset, f=f, devices=device_ids)
+        return rows
+
+    @app.route("/api/entries")
+    @login_required
+    def api_entries():
+        a = request.args
+        limit = min(int(a.get("limit", 100)), 500)
+        offset = int(a.get("offset", 0))
+        synced = {"synced": True, "pending": False}.get(a.get("status"))
+        with db.get_connection() as conn:
+            rows, total = db.list_attendances(
+                conn, limit, offset, a.get("device") or None, synced,
+                a.get("direction") or None, a.get("uid") or None,
+                a.get("since") or None, a.get("until") or None)
+            _resolve_names(conn, rows)
+        return jsonify({"rows": rows, "total": total, "offset": offset, "limit": limit})
 
     @app.route("/logs")
     @login_required

@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent.parent
 DB_PATH = BASE_DIR / "database" / "biometric.db"
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _NOW = "strftime('%Y-%m-%dT%H:%M:%SZ','now')"
 
@@ -236,6 +236,24 @@ def _run_migrations(conn) -> None:
                 except Exception as exc:
                     log.warning("migrate sync_runs.%s: %s", col, exc)
         _stamp(conn, 4)
+
+    if current < 5:
+        # Legacy cleanup: the old schema's punch_type/device_ip were NOT NULL with no
+        # default, so every new insert (which doesn't set them) failed the constraint and
+        # returned None — looking like a duplicate. And the old unique index ignored
+        # device_id (wrong for multi-device). Drop both. Data was backfilled into the new
+        # columns in the v4 migration.
+        try:
+            conn.execute("DROP INDEX IF EXISTS ux_attendances_device_time")
+        except Exception as exc:
+            log.warning("drop legacy index: %s", exc)
+        for col in ("punch_type", "device_ip", "employee_id", "frappe_name"):
+            if _has_column(conn, "attendances", col):
+                try:
+                    conn.execute(f"ALTER TABLE attendances DROP COLUMN {col}")
+                except Exception as exc:
+                    log.warning("drop legacy column %s (needs SQLite ≥3.35): %s", col, exc)
+        _stamp(conn, 5)
 
 
 def _stamp(conn, version: int) -> None:
