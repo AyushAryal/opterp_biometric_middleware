@@ -80,6 +80,7 @@ python run.py sync --flow attendance      run one flow once (attendance|provisio
 python run.py sync --device gate-1        limit to one device
 python run.py status                      DB stats + device state
 python run.py test [--device ID]          device + HRMS connectivity
+python run.py reset-password              reset the web UI login (secure prompt)
 python run.py devices                     list configured devices
 python run.py drivers                     list available drivers / HRMS backends
 python run.py dump [--name X] [--list]    capture device data for offline replay

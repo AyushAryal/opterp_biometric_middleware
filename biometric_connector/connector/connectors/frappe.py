@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from connector.connectors.base import HRMSConnector
+from connector.tzutil import get_tz
 from connector.models import (
     Capabilities,
     CanonicalCheckin,
@@ -39,7 +39,8 @@ def _normalize_url(url: str) -> str:
     if " " in url:
         raise ConnectorError(f"Invalid Frappe URL (contains spaces): {url}")
     if not url.startswith(("http://", "https://")):
-        url = "http://" + url
+        url = "https://" + url   # hosted Frappe/ERPNext is https; http would 301→https and
+                                 # downgrade POST→GET (writes silently become reads)
     return url.rstrip("/")
 
 
@@ -54,6 +55,7 @@ class FrappeConnector(HRMSConnector):
         "device_id_field": "attendance_device_id",
         "skip_auto_attendance": 1,
         "active_status": "Active",
+        "checkin_extra": {},   # extra fields merged into every checkin (site customizations)
         "timezone": "UTC",
         "timeout": 30,
         "max_retries": 5,
@@ -103,11 +105,8 @@ class FrappeConnector(HRMSConnector):
             raise err
         return data
 
-    def _tz(self) -> ZoneInfo:
-        try:
-            return ZoneInfo(self.options.get("timezone") or "UTC")
-        except Exception:
-            return ZoneInfo("UTC")
+    def _tz(self):
+        return get_tz(self.options.get("timezone"))
 
     # ── identity ────────────────────────────────────────────────
     def capabilities(self) -> Capabilities:
@@ -128,16 +127,22 @@ class FrappeConnector(HRMSConnector):
     def push_checkin(self, event: CanonicalCheckin) -> PushResult:
         # Frappe stores naive datetimes in the site timezone
         local = event.timestamp.astimezone(self._tz())
-        payload = {
+        doc = {
+            "doctype": self.options["checkin_doctype"],
             "employee": event.employee_ext_id,
             "log_type": event.direction.value if event.direction != Direction.UNKNOWN else "",
             "time": local.strftime("%Y-%m-%d %H:%M:%S"),
             "device_id": event.device_id,
             "skip_auto_attendance": self.options["skip_auto_attendance"],
         }
+        doc.update(self.options.get("checkin_extra") or {})   # site-specific fields (e.g. lat/long)
+        # Use frappe.client.insert — a plain POST to /api/resource is treated as a list
+        # query (no create) on some site configs; the method endpoint creates reliably.
         try:
-            data = self._req("POST", f"/api/resource/{self.options['checkin_doctype']}", json=payload)
-            return PushResult(ok=True, ref=data.get("data", {}).get("name"))
+            data = self._req("POST", "/api/method/frappe.client.insert", json={"doc": doc})
+            msg = data.get("message")
+            ref = msg.get("name") if isinstance(msg, dict) else None
+            return PushResult(ok=True, ref=ref)
         except ConnectorError as exc:
             if getattr(exc, "status_code", None) == 409 or "Duplicate" in str(exc):
                 return PushResult(ok=True, duplicate=True)

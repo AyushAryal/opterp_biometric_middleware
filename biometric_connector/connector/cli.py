@@ -65,6 +65,24 @@ def setup():
 
 
 # ── start ───────────────────────────────────────────────────────
+@cli.command(name="reset-password")
+@click.option("--user", default=None, help="Also set the web username")
+@click.option("--password", default=None, help="New password (omit to be prompted securely)")
+def reset_password(user, password):
+    """Reset the web UI admin password."""
+    cfg = cfg_mgr.load()
+    if user:
+        cfg["web"]["username"] = user
+    if not password:
+        password = click.prompt("New web password", hide_input=True, confirmation_prompt=True)
+    if not password:
+        click.echo("❌  Password cannot be empty.", err=True)
+        sys.exit(1)
+    cfg["web"]["password"] = password
+    cfg_mgr.save(cfg)
+    click.echo(f"✅  Web password updated for user '{cfg['web']['username']}' (encrypted on disk).")
+
+
 @cli.command()
 def start():
     """Start the orchestrator (devices + flows + web UI)."""

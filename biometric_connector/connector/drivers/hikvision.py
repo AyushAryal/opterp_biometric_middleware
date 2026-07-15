@@ -20,12 +20,12 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
 import requests
 from requests.auth import HTTPBasicAuth, HTTPDigestAuth
 
 from connector.drivers.base import BiometricDriver
+from connector.tzutil import get_tz
 from connector.models import (
     Capabilities,
     CommandResult,
@@ -53,11 +53,8 @@ class HikvisionDriver(BiometricDriver):
     driver_name = "hikvision"
     display_name = "Hikvision (ISAPI)"
 
-    def _tz(self) -> ZoneInfo:
-        try:
-            return ZoneInfo(self.timezone or "UTC")
-        except Exception:
-            return ZoneInfo("UTC")
+    def _tz(self):
+        return get_tz(self.timezone)
 
     def _base(self) -> str:
         c = self.connection

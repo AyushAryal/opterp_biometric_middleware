@@ -16,9 +16,8 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Generator
-from zoneinfo import ZoneInfo
-
 from connector.drivers.base import BiometricDriver
+from connector.tzutil import get_tz
 from connector.models import (
     BioTemplate,
     Capabilities,
@@ -59,11 +58,8 @@ class ZKTecoDriver(BiometricDriver):
     driver_name = "zkteco"
     display_name = "ZKTeco (pyzk)"
 
-    def _tz(self) -> ZoneInfo:
-        try:
-            return ZoneInfo(self.timezone or "UTC")
-        except Exception:
-            return ZoneInfo("UTC")
+    def _tz(self):
+        return get_tz(self.timezone)
 
     # ── connection ──────────────────────────────────────────────
     @contextmanager
